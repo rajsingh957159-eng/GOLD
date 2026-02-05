@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Ultimate Excel Merge Tool</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background: #f1f4f9;
+  padding: 20px;
+}
+.container {
+  max-width: 1000px;
+  margin: auto;
+  background: #fff;
+  padding: 25px;
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+}
+h2 { text-align: center; }
+.drop {
+  border: 2px dashed #007bff;
+  padding: 30px;
+  text-align: center;
+  cursor: pointer;
+  margin-bottom: 15px;
+}
+.drop.drag { background: #e3f2fd; }
+.controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(220px,1fr));
+  gap: 10px;
+  margin-top: 15px;
+}
+button {
+  background: #007bff;
+  color: #fff;
+  border: none;
+  padding: 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+button:hover { background: #0056b3; }
+label { font-size: 14px; }
+.preview {
+  margin-top: 20px;
+  max-height: 300px;
+  overflow: auto;
+  border: 1px solid #ddd;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+td, th {
+  border: 1px solid #ddd;
+  padding: 6px;
+}
+small { color: #555; }
+</style>
+</head>
+
+<body>
+
+<div class="container">
+<h2>Ultimate Excel Merge Tool</h2>
+
+<div class="drop" id="drop">
+  Drag & Drop Excel Files Here<br>
+  or Click to Upload
+  <input type="file" id="files" multiple accept=".xlsx,.xls" hidden>
+</div>
+
+<div class="controls">
+  <label><input type="checkbox" id="removeDup"> Remove duplicates</label>
+  <label><input type="checkbox" id="removeEmpty" checked> Remove empty rows</label>
+  <label><input type="checkbox" id="trimData" checked> Trim spaces</label>
+
+  <label>
+    Merge by column:
+    <input type="text" id="keyColumn" placeholder="e.g. ID or Email">
+  </label>
+
+  <label>
+    Output name:
+    <input type="text" id="fileName" value="merged_excel">
+  </label>
+
+  <label>
+    Format:
+    <select id="format">
+      <option value="xlsx">XLSX</option>
+      <option value="csv">CSV</option>
+    </select>
+  </label>
+</div>
+
+<button onclick="process()">Merge & Download</button>
+
+<div class="preview" id="preview"></div>
+<small id="info"></small>
+</div>
+
+<script>
+const drop = document.getElementById("drop");
+const input = document.getElementById("files");
+let files = [];
+
+drop.onclick = () => input.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("drag"); };
+drop.ondragleave = () => drop.classList.remove("drag");
+drop.ondrop = e => {
+  e.preventDefault();
+  drop.classList.remove("drag");
+  files = [...e.dataTransfer.files];
+};
+
+input.onchange = e => files = [...e.target.files];
+
+function process() {
+  if (files.length < 2) return alert("Upload at least 2 Excel files");
+
+  let allRows = [];
+  let headers = null;
+  let done = 0;
+
+  files.forEach(f => {
+    const r = new FileReader();
+    r.onload = e => {
+      const wb = XLSX.read(e.target.result, { type: "array" });
+      wb.SheetNames.forEach(name => {
+        const data = XLSX.utils.sheet_to_json(wb.Sheets[name], { defval:"" });
+        data.forEach(row => {
+          if (!headers) headers = Object.keys(row);
+          allRows.push(row);
+        });
+      });
+      if (++done === files.length) finalize(allRows, headers);
+    };
+    r.readAsArrayBuffer(f);
+  });
+}
+
+function finalize(rows, headers) {
+  if (document.getElementById("trimData").checked) {
+    rows.forEach(r => headers.forEach(h => r[h] = String(r[h]).trim()));
+  }
+
+  if (document.getElementById("removeEmpty").checked) {
+    rows = rows.filter(r => headers.some(h => r[h]));
+  }
+
+  const key = document.getElementById("keyColumn").value;
+  if (key) {
+    const map = {};
+    rows.forEach(r => map[r[key]] = { ...map[r[key]], ...r });
+    rows = Object.values(map);
+  }
+
+  if (document.getElementById("removeDup").checked) {
+    const set = new Set();
+    rows = rows.filter(r => {
+      const s = JSON.stringify(r);
+      if (set.has(s)) return false;
+      set.add(s);
+      return true;
+    });
+  }
+
+  preview(rows, headers);
+  download(rows, headers);
+}
+
+function preview(rows, headers) {
+  let html = "<table><tr>" + headers.map(h=>`<th>${h}</th>`).join("") + "</tr>";
+  rows.slice(0,20).forEach(r=>{
+    html+="<tr>"+headers.map(h=>`<td>${r[h]}</td>`).join("")+"</tr>";
+  });
+  html+="</table>";
+  document.getElementById("preview").innerHTML = html;
+  document.getElementById("info").innerText =
+    `Rows: ${rows.length} | Columns: ${headers.length}`;
+}
+
+function download(rows, headers) {
+  const format = document.getElementById("format").value;
+  const name = document.getElementById("fileName").value || "merged";
+
+  if (format === "csv") {
+    const csv = [headers.join(",")]
+      .concat(rows.map(r=>headers.map(h=>`"${r[h]}"`).join(",")))
+      .join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv]));
+    a.download = name + ".csv";
+    a.click();
+  } else {
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Merged");
+    XLSX.writeFile(wb, name + ".xlsx");
+  }
+}
+</script>
+
+</body>
+</html>
